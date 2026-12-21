@@ -1,0 +1,86 @@
+# Modelo de regresión logística bayesiana {#sec-modelo}
+
+## Formulación
+
+Sea $y_i\in\{0,1\}$ el valor de `low` para la madre $i$ y $\boldsymbol x_i$ el vector de sus
+$K=9$ explicativas codificadas como en la Sección \@ref(sec-datos). Suponemos que, dados los
+parámetros, las respuestas son independientes con
+
+- **distribución de la respuesta:** $y_i\mid p_i\sim\text{Bernoulli}(p_i)$,
+- **función de enlace:** la logit, $\operatorname{logit}(p_i)=\log\dfrac{p_i}{1-p_i}=\eta_i$,
+- **predictor lineal:**
+$$\eta_i=\alpha+\beta_1\,\texttt{age\_z}_i+\beta_2\,\texttt{lwt\_z}_i+\beta_3\,\texttt{race2}_i
++\beta_4\,\texttt{race3}_i+\beta_5\,\texttt{smoke}_i+\beta_6\,\texttt{ptl}_i+\beta_7\,\texttt{ht}_i
++\beta_8\,\texttt{ui}_i+\beta_9\,\texttt{ftv}_i .$$
+
+La verosimilitud es $p(\boldsymbol y\mid\alpha,\boldsymbol\beta)=\prod_i p_i^{y_i}(1-p_i)^{1-y_i}$
+con $p_i=\operatorname{logit}^{-1}(\eta_i)=1/(1+e^{-\eta_i})$. Por cómo hemos codificado las
+variables, $\alpha$ es el logaritmo de las odds de bajo peso de una madre "de referencia": blanca,
+no fumadora, sin partos prematuros, sin hipertensión ni irritabilidad uterina, sin visitas en el
+primer trimestre y con edad y peso medios. Cada $\beta_k$ es el cambio en el log-odds al aumentar
+$x_k$ en una unidad (una desviación típica para `age_z` y `lwt_z`), con el resto fijo, y
+$e^{\beta_k}$ es la correspondiente razón de odds. Este es el modelo completo (M1). Los modelos
+candidatos de la Sección \@ref(sec-comparacion) son el mismo modelo con un subconjunto de columnas.
+
+El modelo de Stan (Anexo B) es el del ejemplo de regresión logística del tema 7 de los apuntes [@apuntes2026], escrito con
+la matriz de diseño y `bernoulli_logit`. Le añadimos en `generated quantities` la log-verosimilitud
+puntual `log_lik`, que necesita `loo`, y réplicas `y_rep` para las comprobaciones predictivas. Un
+indicador `plana` permite quitar las a priori y usar la plana (impropia) que Stan pone por defecto
+en el análisis de sensibilidad.
+
+## Distribuciones a priori
+
+```{r mod-prior-predictiva}
+# Comprobación predictiva a priori (tema 5): se simulan (alpha, beta) de la prior y se calcula
+# p_i = logit^{-1}(alpha + x_i beta) para las madres de entrenamiento (sin usar y)
+pred_prior = function(sd_a, sd_b, X = X_tr, S = 4000) {
+  set.seed(semilla_sim)
+  a = rnorm(S, 0, sd_a); B = matrix(rnorm(S * ncol(X), 0, sd_b), S)
+  plogis(a + B %*% t(X))     # S x n probabilidades simuladas a priori
+}
+priors_cand = data.frame(sd_a = c(5, 2), sd_b = c(5, 1),
+                         nombre = c("alpha ~ N(0,5), beta ~ N(0,5)", "alpha ~ N(0,2), beta ~ N(0,1)"))
+pp_prior = lapply(seq_len(nrow(priors_cand)), function(j)
+  pred_prior(priors_cand$sd_a[j], priors_cand$sd_b[j]))
+ext_prior = sapply(pp_prior, function(p) mean(p < 0.01 | p > 0.99))  # p extremas
+sd_alpha = 2; sd_beta = 1      # a priori elegida (modelo base)
+```
+
+Como el ajuste se hace con Stan, no necesitamos conjugación y elegimos normales independientes:
+$$\alpha\sim\mathcal N(0,\,`r sd_alpha`^2),\qquad \beta_k\sim\mathcal N(0,\,`r sd_beta`^2),\quad k=1,\dots,K.$$
+La elección tiene en cuenta la escala y la codificación de las explicativas:
+
+- Centrar en 0 los $\beta_k$ dice que, a priori, no sabemos si una variable aumenta o disminuye el
+  riesgo. No usamos los valores del código de simulación para fijar ninguna prior.
+- Una sola desviación típica para todos los $\beta_k$ tiene sentido porque las explicativas están en
+  escalas comparables: las continuas estandarizadas (un cambio de 1 es una desviación típica) y las
+  binarias en 0/1. Con $\beta_k\sim\mathcal N(0,1)$, una odds ratio por encima de $e^{2}\approx7{,}4$
+  o por debajo de $1/7{,}4$ tiene probabilidad a priori de un 5 %. Así se descartan efectos
+  enormes para una sola característica de la madre, pero se dejan abiertos todos los razonables.
+  En `ptl` y `ftv` el coeficiente es por unidad del recuento. Como casi todos los valores están
+  entre 0 y 2, la misma escala sigue siendo razonable.
+- El intercepto es el log-odds de la madre de referencia. $\mathcal N(0,2^2)$ deja entre el 2 % y
+  el 98 % de probabilidad de bajo peso con un 95 % de probabilidad a priori, que es una
+  información muy débil.
+- Como recordaba el ejemplo de separación del tema 7, en regresión logística *las a priori no son
+  una decoración opcional*. Esto importa en nuestro caso: `ht` tiene solo `r sum(train$ht)` casos
+  en entrenamiento y, con una prior plana, su coeficiente podría irse a valores absurdos.
+
+Para comprobar que la prior tiene sentido hacemos una comprobación predictiva a priori
+(tema 5). Simulamos $(\alpha,\boldsymbol\beta)$ de la prior y calculamos las probabilidades $p_i$
+de las `r n_tr` madres de entrenamiento, sin usar la respuesta. La Figura
+\@ref(fig:mod-fig-prior-pred) compara nuestra prior con la más vaga $\mathcal N(0,5^2)$ en todos los
+parámetros. Con la vaga, el `r pct(ext_prior[1], 0)` de las probabilidades simuladas cae por debajo
+del 1 % o por encima del 99 %: la prior dice que el bajo peso es casi seguro o casi imposible, algo
+que no creemos. Con la elegida esa proporción baja al `r pct(ext_prior[2], 0)`, y las
+probabilidades se reparten por todo el intervalo $(0,1)$.
+
+```{r mod-fig-prior-pred, fig.height = 2.3, fig.cap = "Comprobación predictiva a priori: distribución de las probabilidades $p_i$ simuladas de la prior para las madres de entrenamiento."}
+df_pp = do.call(rbind, lapply(seq_along(pp_prior), function(j)
+  data.frame(p = as.vector(pp_prior[[j]][1:1000, ]), prior = priors_cand$nombre[j])))
+df_pp$prior = factor(df_pp$prior, levels = priors_cand$nombre)   # primero la vaga
+ggplot(df_pp, aes(p)) +
+  geom_histogram(bins = 40, fill = col_main, colour = "white", boundary = 0) +
+  facet_wrap(~ prior, scales = "free_y") +
+  labs(x = expression(p[i] ~ "simulada a priori"), y = "Frecuencia")
+```

@@ -1,0 +1,102 @@
+# Análisis de sensibilidad a la distribución a priori {#sec-sensibilidad}
+
+```{r sen-escenarios, cache = TRUE}
+escenarios = data.frame(
+  nombre = c("Informativa", "Base", "Vaga", "Muy vaga", "Plana"),
+  sd_a = c(1, 2, 5, 10, 1), sd_b = c(0.5, 1, 2.5, 10, 1), plana = c(0, 0, 0, 0, 1))
+escenarios$etiqueta = with(escenarios, ifelse(plana == 1, "Plana (impropia)",
+  paste0("N(0,", sd_a, "), N(0,", sd_b, ")")))
+```
+
+```{r sen-ajustes, cache = TRUE, dependson = c("est-compilar", "dat-particion", "sen-escenarios", "cmp-candidatos")}
+fits_sen = lapply(seq_len(nrow(escenarios)), function(j)
+  ajustar(vars_final, escenarios$sd_a[j], escenarios$sd_b[j], escenarios$plana[j]))
+```
+
+```{r sen-resumen}
+sen = do.call(rbind, lapply(seq_along(fits_sen), function(j) {
+  b = rstan::extract(fits_sen[[j]], pars = "beta")$beta
+  data.frame(escenario = escenarios$nombre[j], Variable = vars_final,
+             med = apply(b, 2, median), lo = apply(b, 2, quantile, 0.025),
+             hi = apply(b, 2, quantile, 0.975), p_pos = colMeans(b > 0))
+}))
+sen$escenario = factor(sen$escenario, levels = escenarios$nombre)
+# Probabilidades predictivas en ENTRENAMIENTO (el test no se usa) y elpd LOO
+p_sen = sapply(fits_sen, function(f) {
+  e = rstan::extract(f, pars = c("alpha", "beta"))
+  colMeans(plogis(as.vector(e$alpha) + e$beta %*% t(X_tr[, vars_final])))
+})
+j_base = which(escenarios$nombre == "Base")
+dif_p = apply(p_sen, 2, function(p) max(abs(p - p_sen[, j_base])))
+dif_p_med = apply(p_sen, 2, function(p) mean(abs(p - p_sen[, j_base])))
+sin_ht = train$ht == 0   # la diferencia máxima entre las madres sin hipertensión
+dif_p_sinht = apply(p_sen[sin_ht, ], 2, function(p) max(abs(p - p_sen[sin_ht, j_base])))
+elpd_sen = sapply(fits_sen, function(f) loo(f)$estimates["elpd_loo", "Estimate"])
+div_sen = sapply(fits_sen, get_num_divergent)
+rhat_sen = sapply(fits_sen, function(f) max(summary(f)$summary[, "Rhat"], na.rm = TRUE))
+ht_sen = sen[sen$Variable == "ht", ]
+```
+
+Para ver cuánto dependen los resultados de la prior, reajustamos el modelo final M2 con cinco a
+priori, de más a menos informativas. Todas están centradas en cero, y en las cuatro primeras se
+escala solo la desviación típica:
+
+- informativa: $\alpha\sim\mathcal N(0,1)$, $\beta_k\sim\mathcal N(0,0{,}5^2)$;
+- base: $\mathcal N(0,2^2)$ y $\mathcal N(0,1)$;
+- vaga: $\mathcal N(0,5^2)$ y $\mathcal N(0,2{,}5^2)$;
+- muy vaga: $\mathcal N(0,10^2)$ en todos los parámetros;
+- plana (impropia), la que usa Stan si no se escribe ninguna prior.
+
+Como pide la práctica, el análisis solo usa el conjunto de entrenamiento. Comparamos las
+posteriores de los coeficientes, el elpd de PSIS-LOO y las probabilidades predichas para las
+madres de entrenamiento.
+
+```{r sen-fig, fig.height = 3.0, fig.cap = "Mediana e intervalo del 95 \\% a posteriori de los coeficientes del modelo final bajo las cinco a priori."}
+ggplot(sen, aes(x = med, y = escenario, colour = escenario == "Base")) +
+  geom_vline(xintercept = 0, linetype = 2, colour = col_prior) +
+  geom_errorbarh(aes(xmin = lo, xmax = hi), height = 0.25) +
+  geom_point(size = 1.6) +
+  facet_wrap(~ Variable, nrow = 2, scales = "free_x") +
+  scale_colour_manual(values = c(`TRUE` = col_alt, `FALSE` = col_main), guide = "none") +
+  scale_y_discrete(limits = rev) + scale_x_continuous(n.breaks = 4) +
+  labs(x = expression(beta), y = NULL) + theme(axis.text = element_text(size = 7))
+```
+
+```{r sen-tab}
+tab_sen = data.frame(Prior = escenarios$etiqueta, elpd = elpd_sen,
+                     dif_med = dif_p_med, dif_p = dif_p, div = div_sen, rhat = rhat_sen,
+                     ht = paste0(fmt(ht_sen$med, 2), " [", fmt(ht_sen$lo, 2), "; ", fmt(ht_sen$hi, 2), "]"))
+kable(tab_sen, digits = c(0, 2, 3, 3, 0, 3, 0), booktabs = TRUE, escape = FALSE,
+      col.names = c("A priori ($\\alpha$, $\\beta$)", "elpd\\_loo", "media $|\\Delta \\hat p_i|$", "máx $|\\Delta \\hat p_i|$",
+                    "Divergencias", "$\\widehat R$ máx", "$\\beta_{\\text{ht}}$ [IC 95 \\%]"),
+      caption = "Sensibilidad a la prior (solo entrenamiento): elpd de PSIS-LOO, diferencia media y máxima en la probabilidad predicha de las madres respecto a la prior base, diagnósticos y coeficiente de ht.") |>
+  kable_styling(latex_options = "hold_position", font_size = 8.5)
+```
+
+La Figura \@ref(fig:sen-fig) y la Tabla \@ref(tab:sen-tab) muestran tres comportamientos.
+
+1. **Las variables con información en los datos apenas cambian.** En `smoke`, `ui`, `lwt_z` y `ptl`,
+   las posteriores son muy parecidas desde la prior base hasta la plana: se desplazan algo hacia
+   fuera al relajar la prior, pero sin cambiar el signo ni la conclusión. La informativa las contrae
+   un poco hacia cero, como se espera de una prior con desviación típica 0,5.
+2. **La hipertensión depende de la prior.** Con `r sum(train$ht)` casos, el intervalo de
+   $\beta_{\text{ht}}$ se ensancha mucho al relajar la prior, y con la plana admite razones de
+   odds de hasta $e^{`r fmt_m(ht_sen$hi[5], 1)`}\approx`r round(exp(ht_sen$hi[5]))`$. Es el fenómeno
+   de separación del tema 7 en pequeño: cuando los datos no informan sobre un parámetro, la
+   posterior es la prior. Que la prior base lo mantenga en valores razonables es lo que queríamos
+   de ella.
+3. **Las predicciones cambian poco en promedio.** La diferencia media en la probabilidad predicha
+   respecto a la prior base no pasa de `r fmt(max(dif_p_med), 3)`. Algunas madres con combinaciones
+   poco frecuentes de características cambian más: hasta `r fmt(max(dif_p), 3)` en el caso de las
+   hipertensas y `r fmt(max(dif_p_sinht), 3)` entre las demás, sobre todo con la prior informativa,
+   que contrae todos los efectos. El elpd de LOO es parecido con las tres primeras priors (de
+   `r fmt(min(elpd_sen[1:3]), 1)` a `r fmt(max(elpd_sen[1:3]), 1)`) y baja a
+   `r fmt(elpd_sen[4], 1)` y `r fmt(elpd_sen[5], 1)` con la muy vaga y la plana. Es decir, en
+   validación cruzada las priors débilmente informativas predicen algo mejor que las vagas, aunque
+   la diferencia es pequeña frente al error estándar del elpd (unas
+   `r round(fila(mod_final)$se)` unidades).
+
+Por tanto, las conclusiones sobre las variables relevantes y la elección del modelo no dependen de
+la prior dentro de un rango razonable. Lo que dependa del coeficiente de `ht`, incluidas las
+predicciones para madres hipertensas, hay que leerlo como condicionado a la prior base. Ninguno de
+los escenarios tuvo problemas de muestreo.

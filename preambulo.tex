@@ -1,0 +1,38 @@
+% Paquetes y ajustes de diseño para el PDF (se incluyen en el preámbulo LaTeX)
+\usepackage{booktabs}
+\usepackage{float}
+\floatplacement{figure}{H}
+% Partir líneas largas de código en el anexo
+\usepackage{fvextra}
+\DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+% Babel (español) llama "Cuadro" a las tablas: se cambia a "Tabla"
+\addto\captionsspanish{\renewcommand{\tablename}{Tabla}\renewcommand{\listtablename}{Índice de tablas}}
+% Portada (mismo diseño que la de la entrega 1): sustituye al título de pandoc
+\usepackage{graphicx}
+\makeatletter
+\renewcommand{\maketitle}{%
+  \begin{titlepage}
+    \centering
+    \includegraphics[width=0.6\textwidth]{uc3m_logo.jpg}\par
+    \vspace{2.2cm}
+    {\Large\scshape Universidad Carlos III de Madrid\par}
+    \vspace{0.15cm}
+    {\large\scshape Escuela de Postgrado de Ingeniería y Ciencias Básicas\par}
+    \vspace{2.4cm}
+    \rule{\textwidth}{1pt}\par
+    \vspace{0.45cm}
+    {\LARGE\bfseries Razonamiento con incertidumbre\par}
+    \vspace{0.35cm}
+    \rule{\textwidth}{1pt}\par
+    \vspace{0.6cm}
+    {\large Práctica 2: regresión logística bayesiana\par}
+    \vspace{0.25cm}
+    {\normalsize \@title\par}
+    \vfill
+    {\large\renewcommand{\and}{\\}\begin{tabular}{c}\@author\end{tabular}\par}
+    \vfill
+    {\large \today\par}
+  \end{titlepage}%
+  \setcounter{page}{1}%
+}
+\makeatother

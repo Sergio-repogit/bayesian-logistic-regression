@@ -1,0 +1,76 @@
+# Comprobaciones predictivas a posteriori {#sec-ppc}
+
+```{r ppc-calculo}
+# Réplicas y_rep generadas por Stan para el modelo final (S x n_tr)
+y_rep = rstan::extract(fit_final, pars = "y_rep")$y_rep
+p_post = plogis(as.vector(rstan::extract(fit_final, pars = "alpha")$alpha) +
+                rstan::extract(fit_final, pars = "beta")$beta %*% t(X_tr[, vars_final]))
+# Estadísticos T: proporción de low = 1 en distintos subgrupos de entrenamiento
+grupos = list("Total" = rep(TRUE, n_tr),
+              "Blanca (race = 1)" = train$race == 1, "Negra (race = 2)" = train$race == 2,
+              "Otra (race = 3)" = train$race == 3,
+              "Fuma" = train$smoke == 1, "No fuma" = train$smoke == 0,
+              "Con ui" = train$ui == 1, "Con ptl > 0" = train$ptl > 0,
+              "Edad < mediana" = train$age < median(train$age),
+              "Visitas ftv = 0" = train$ftv == 0)
+ppc = do.call(rbind, lapply(names(grupos), function(g) {
+  idx = grupos[[g]]
+  t_rep = rowMeans(y_rep[, idx, drop = FALSE]); t_obs = mean(y_tr[idx])
+  data.frame(grupo = g, n = sum(idx), t_obs = t_obs, rep_lo = quantile(t_rep, 0.025),
+             rep_hi = quantile(t_rep, 0.975), p_val = mean(t_rep >= t_obs), row.names = NULL)
+}))
+# Calibración: se agrupan las madres en quintiles de probabilidad predicha media
+p_media = colMeans(p_post)
+cortes = cut(p_media, quantile(p_media, 0:5/5), include.lowest = TRUE, labels = FALSE)
+calib = do.call(rbind, lapply(1:5, function(q) {
+  idx = cortes == q; t_rep = rowMeans(y_rep[, idx, drop = FALSE])
+  data.frame(q = q, p_pred = mean(p_media[idx]), obs = mean(y_tr[idx]),
+             lo = quantile(t_rep, 0.025), hi = quantile(t_rep, 0.975))
+}))
+```
+
+Para ver si el modelo final reproduce los datos de entrenamiento, comparamos los datos observados
+con los replicados por el modelo. En cada una de las `r nrow(y_rep)` simulaciones de la posterior,
+Stan genera un conjunto $\boldsymbol y^{\text{rep}}$ con $y_i^{\text{rep}}\sim\text{Bernoulli}(p_i)$
+(bloque `generated quantities`). Sobre cada réplica calculamos un estadístico $T$ y lo comparamos
+con su valor observado $T(\boldsymbol y)$ mediante el $p$-valor predictivo a posteriori,
+$p_B=P\{T(\boldsymbol y^{\text{rep}})\ge T(\boldsymbol y)\mid\boldsymbol y\}$. Los valores
+cercanos a 0 o a 1 indican un aspecto de los datos que el modelo no reproduce.
+
+Con una respuesta binaria, la característica relevante es la proporción de bajo peso, y no
+solo en total: también en los subgrupos de madres. Algunos subgrupos corresponden a variables del
+modelo (raza, tabaco, `ui`, `ptl`), donde el ajuste debería ser bueno por construcción. Otros
+corresponden a variables que quitamos (edad, visitas), y sirven para comprobar que su exclusión no
+deja un patrón sin explicar.
+
+```{r ppc-fig, fig.height = 2.9, fig.cap = "Proporción de bajo peso observada (punto rojo) frente al intervalo central del 95 \\% de las réplicas $y^{\\text{rep}}$ (barra azul), por subgrupos del conjunto de entrenamiento. A la derecha, el $p$-valor predictivo $p_B$."}
+ppc$grupo = factor(ppc$grupo, levels = rev(ppc$grupo))
+ggplot(ppc, aes(y = grupo)) +
+  geom_errorbarh(aes(xmin = rep_lo, xmax = rep_hi), height = 0.3, colour = col_main, linewidth = 0.8) +
+  geom_point(aes(x = t_obs), colour = col_alt, size = 2.2) +
+  geom_text(aes(x = 1.02, label = paste0("p = ", fmt(p_val, 2))), hjust = 0, size = 2.8) +
+  scale_x_continuous(limits = c(0, 1.18), breaks = seq(0, 1, 0.25)) +
+  labs(x = "Proporción de low = 1", y = NULL)
+```
+
+La Figura \@ref(fig:ppc-fig) muestra que en todos los subgrupos la proporción observada cae dentro
+del intervalo del 95 % de las réplicas. Los $p_B$ van de `r fmt(min(ppc$p_val), 2)` a
+`r fmt(max(ppc$p_val), 2)`, sin valores extremos. En el total, el valor observado queda en el
+centro de las réplicas ($p_B=`r fmt_m(ppc$p_val[1], 2)`$), lo que se espera de un modelo con
+intercepto. Lo más informativo son los subgrupos de variables que no están en el modelo: la
+proporción entre las madres jóvenes y entre las que no hicieron visitas tampoco se desvía de lo
+predicho, así que quitar `age` y `ftv` no deja un patrón sin explicar.
+
+```{r ppc-calib, fig.height = 2.2, fig.cap = "Calibración en entrenamiento: madres agrupadas en quintiles de probabilidad predicha. Proporción observada (rojo) frente a la probabilidad predicha media (diagonal) e intervalo del 95 \\% de las réplicas (azul)."}
+ggplot(calib, aes(x = p_pred)) +
+  geom_abline(slope = 1, intercept = 0, linetype = 2, colour = col_prior) +
+  geom_errorbar(aes(ymin = lo, ymax = hi), width = 0.015, colour = col_main) +
+  geom_point(aes(y = obs), colour = col_alt, size = 2) +
+  coord_equal(xlim = c(0, 0.8), ylim = c(0, 0.8)) +
+  labs(x = "Probabilidad predicha media", y = "Proporción observada")
+```
+
+Por último, la Figura \@ref(fig:ppc-calib) agrupa a las madres por quintiles de probabilidad
+predicha. Las proporciones observadas siguen la diagonal y quedan dentro de la variabilidad que
+genera el propio modelo. Es decir, las probabilidades del modelo están bien calibradas dentro del
+entrenamiento. No encontramos ningún aspecto de los datos que el modelo final no capture.

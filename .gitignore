@@ -1,0 +1,10 @@
+.Rhistory
+.RData
+.Rproj.user/
+main_cache/
+main_files/
+main.tex
+main.log
+*.aux
+*.out
+stan/*.rds

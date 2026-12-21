@@ -1,0 +1,128 @@
+# Predicción bayesiana en el conjunto de test {#sec-prediccion}
+
+```{r pre-calculo}
+# Probabilidades predictivas a posteriori para el test: la transformación de escala es la de train
+prob_test = function(fit, vars) {
+  e = rstan::extract(fit, pars = c("alpha", "beta"))
+  if (length(vars) == 0) return(matrix(plogis(as.vector(e$alpha)), length(e$alpha), n_te))
+  plogis(as.vector(e$alpha) + e$beta %*% t(X_te[, vars, drop = FALSE]))   # S x n_te
+}
+P_te = prob_test(fit_final, vars_final)
+p_te = colMeans(P_te)      # P(y_i = 1 | y_train) = media a posteriori de p_i
+# Densidad predictiva logarítmica en test (misma escala que el elpd): log p(y_i | y_train)
+lpd = function(P) sum(log(ifelse(y_te == 1, colMeans(P), 1 - colMeans(P))))
+mods_test = c("M0", "M1", mod_final)
+lpd_test = sapply(mods_test, function(m) lpd(prob_test(fits[[m]], candidatos[[m]])))
+# Clasificación: matriz de confusión con umbral 0,5 y con la prevalencia de entrenamiento
+umbral2 = mean(y_tr)
+conf = function(u) table(Predicho = factor(as.integer(p_te > u), 0:1),
+                         Observado = factor(y_te, 0:1))
+cm05 = conf(0.5); cm_prev = conf(umbral2)
+acc = function(cm) sum(diag(cm)) / sum(cm)
+sens = function(cm) cm[2, 2] / sum(cm[, 2]); espe = function(cm) cm[1, 1] / sum(cm[, 1])
+acc_base = max(mean(y_te), 1 - mean(y_te))   # acierto prediciendo siempre la clase mayoritaria
+```
+
+Llegamos a la única parte del análisis que usa el test. El modelo final, con la prior base y las
+mismas simulaciones de la posterior obtenidas en entrenamiento, se aplica a las `r n_te` madres de
+test, cuyas explicativas se transforman con las medias y desviaciones típicas del entrenamiento.
+Para cada madre $i$ de test, la probabilidad predictiva a posteriori de bajo peso es
+$$P(\tilde y_i=1\mid\boldsymbol y_{\text{train}})=\int \operatorname{logit}^{-1}(\alpha+\tilde{\boldsymbol x}_i^\top\boldsymbol\beta)\,
+p(\alpha,\boldsymbol\beta\mid\boldsymbol y_{\text{train}})\,d\alpha\,d\boldsymbol\beta
+\approx\frac1S\sum_{s=1}^{S}\operatorname{logit}^{-1}(\alpha^{(s)}+\tilde{\boldsymbol x}_i^\top\boldsymbol\beta^{(s)}),$$
+es decir, la media de $p_i$ sobre las $S=`r nrow(P_te)`$ simulaciones. La distribución de $p_i$
+también da un intervalo de credibilidad para la probabilidad de cada madre (Figura
+\@ref(fig:pre-fig)).
+
+```{r pre-fig, fig.height = 2.4, fig.cap = "Probabilidad predictiva a posteriori de bajo peso para las madres de test (punto) con su intervalo de credibilidad al 95 \\%, ordenadas de menor a mayor y coloreadas según el valor observado de low. Las líneas discontinuas marcan los umbrales 0,5 y la prevalencia de entrenamiento."}
+df_te = data.frame(p = p_te, lo = apply(P_te, 2, quantile, 0.025), hi = apply(P_te, 2, quantile, 0.975),
+                   low = factor(y_te, 0:1, c("low = 0", "low = 1")))
+df_te = df_te[order(df_te$p), ]; df_te$orden = seq_len(n_te)
+ggplot(df_te, aes(x = orden, y = p, colour = low)) +
+  geom_hline(yintercept = c(0.5, umbral2), linetype = 2, colour = col_prior) +
+  geom_errorbar(aes(ymin = lo, ymax = hi), width = 0, alpha = 0.6) +
+  geom_point(size = 1.6) +
+  scale_colour_manual(values = c(col_main, col_alt), name = NULL) +
+  labs(x = "Madres de test (ordenadas)", y = "P(low = 1)") + theme(legend.position = "top")
+```
+
+Para evaluar la calidad de la predicción usamos dos tipos de medidas.
+
+Densidad predictiva logarítmica. Es la misma medida que hemos usado con LOO, ahora fuera de
+muestra: $\mathrm{lpd}_{\text{test}}=\sum_i\log p(\tilde y_i\mid\boldsymbol y_{\text{train}})$. Para
+el modelo final vale `r fmt(lpd_test[mod_final], 2)`, frente a `r fmt(lpd_test["M0"], 2)` del modelo
+solo con intercepto y `r fmt(lpd_test["M1"], 2)` del completo. Por observación, el final mejora al
+de referencia en `r fmt((lpd_test[mod_final] - lpd_test["M0"]) / n_te, 3)` unidades de log-densidad.
+Las probabilidades del modelo aportan información sobre el test, en el mismo orden que indicaba LOO
+en entrenamiento.
+
+Clasificación. Para clasificar fijamos un umbral sobre $P(\tilde y_i=1\mid\boldsymbol y)$ y
+construimos la matriz de confusión, como en el ejemplo de clasificación del curso (Tabla
+\@ref(tab:pre-tab-conf)). Con el umbral 0,5, la exactitud es `r pct(acc(cm05))`, frente al
+`r pct(acc_base)` que se consigue diciendo siempre "no bajo peso". Pero solo se detectan
+`r cm05[2, 2]` de los `r sum(y_te)` casos (sensibilidad `r pct(sens(cm05))`). Esto se debe a que la
+clase positiva es minoritaria y pocas madres superan una probabilidad de 0,5. Con un umbral igual a
+la prevalencia de entrenamiento (`r fmt(umbral2, 3)`, fijado sin mirar el test), la sensibilidad
+sube a `r pct(sens(cm_prev))`, a cambio de una especificidad de `r pct(espe(cm_prev))` y una
+exactitud de `r pct(acc(cm_prev))`. El umbral es una decisión que depende del coste de cada error,
+no del modelo. Las probabilidades predictivas, que es lo que el modelo bayesiano da, no cambian.
+
+```{r pre-tab-conf}
+tab_conf = data.frame(Umbral = c("0,5", "0,5", paste0(fmt(umbral2, 3), " (prevalencia)"),
+                                 paste0(fmt(umbral2, 3), " (prevalencia)")),
+                      Predicho = rep(c("0", "1"), 2),
+                      `Observado 0` = c(cm05[, 1], cm_prev[, 1]),
+                      `Observado 1` = c(cm05[, 2], cm_prev[, 2]), check.names = FALSE)
+tab_conf$Metricas = c(paste0("Exactitud ", pct(acc(cm05))),
+                      paste0("Sens. ", pct(sens(cm05)), ", Esp. ", pct(espe(cm05))),
+                      paste0("Exactitud ", pct(acc(cm_prev))),
+                      paste0("Sens. ", pct(sens(cm_prev)), ", Esp. ", pct(espe(cm_prev))))
+names(tab_conf)[5] = "Métricas"
+kable(tab_conf, booktabs = TRUE,
+      caption = paste0("Matrices de confusión del modelo final en test (n = ", n_te, ").")) |>
+  collapse_rows(columns = 1, latex_hline = "major") |>
+  kable_styling(latex_options = "hold_position", font_size = 9)
+```
+
+Con solo `r n_te` madres de test y `r sum(y_te)` casos de bajo peso, estas medidas tienen mucha
+variabilidad: un caso más o menos acertado cambia la sensibilidad en
+`r pct(1 / sum(y_te), 0)`. Las leemos como una confirmación de que el modelo generaliza al test
+sin pérdida aparente respecto a lo esperado en entrenamiento, no como una estimación precisa de
+su rendimiento.
+
+## Comparación opcional con los valores del modelo generador
+
+```{r pre-verdad}
+# Valores del código de simulación, pasados a NUESTRA parametrización (solo tras el análisis)
+v = c(age = -0.20, lwt = -0.35, race2 = 0.45, race3 = 0.25, smoke = 0.75, ptl = 0.55,
+      ht = 1.10, ui = 0.85, ftv = -0.12)
+verdad = c(alpha = -1.45 + v[["age"]] * (escala$m_age - 23) / 5 + v[["lwt"]] * (escala$m_lwt - 130) / 30,
+           age_z = v[["age"]] * escala$s_age / 5,   # el simulador usa (age - 23)/5
+           lwt_z = v[["lwt"]] * escala$s_lwt / 30,  # el simulador usa (lwt - 130)/30
+           v[c("race2", "race3", "smoke", "ptl", "ht", "ui", "ftv")])
+tab_v = data.frame(Parametro = nombres_M1, Verdadero = verdad,
+                   Media = res_M1[, "mean"], lo = res_M1[, "2.5%"], hi = res_M1[, "97.5%"], row.names = NULL)
+tab_v$Cubre = ifelse(tab_v$Verdadero >= tab_v$lo & tab_v$Verdadero <= tab_v$hi, "Sí", "No")
+```
+
+Una vez terminado el análisis, comparamos las estimaciones con los valores del código de
+simulación. Usamos el modelo completo M1, que tiene la misma estructura que el generador. Antes hay
+que pasar esos valores a nuestra parametrización:
+
+- el simulador usa $(\text{age}-23)/5$ y $(\text{lwt}-130)/30$, así que sus coeficientes se
+  multiplican por $s_{\text{age}}/5$ y $s_{\text{lwt}}/30$;
+- el intercepto se traslada a nuestras medias de entrenamiento.
+
+```{r pre-tab-verdad}
+kable(tab_v, digits = 2, booktabs = TRUE,
+      col.names = c("Parámetro", "Valor generador", "Media post.", "2,5 %", "97,5 %", "¿En IC 95 %?"),
+      caption = "Modelo completo M1: estimaciones a posteriori frente a los valores del modelo generador expresados en la parametrización del informe.") |>
+  kable_styling(latex_options = "hold_position", font_size = 8.5)
+```
+
+`r sum(tab_v$Cubre == "Sí")` de los `r nrow(tab_v)` intervalos al 95 % contienen el valor
+generador (Tabla \@ref(tab:pre-tab-verdad)), lo que es coherente con un modelo que tiene la misma
+estructura que el generador. A la vez, los intervalos son anchos: con `r n_tr` observaciones la
+información sobre cada efecto es limitada, y por eso en el análisis algunos efectos reales (como la
+edad, `ftv` o la hipertensión) no se distinguían de cero. Esta comparación no se ha usado en ninguna
+decisión del análisis.

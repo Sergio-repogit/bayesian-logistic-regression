@@ -1,0 +1,97 @@
+# Comparación de modelos candidatos {#sec-comparacion}
+
+```{r cmp-candidatos, cache = TRUE}
+candidatos = list(
+  M0 = character(0),
+  M1 = vars_M1,
+  M2 = c("lwt_z", "race2", "race3", "smoke", "ptl", "ht", "ui"),
+  M3 = c("smoke", "ptl", "ht", "ui"),
+  M4 = c("lwt_z", "smoke", "ptl", "ht", "ui"),
+  M5 = c("lwt_z", "race2", "race3", "smoke", "ptl", "ui"))
+desc_cand = c(M0 = "Solo intercepto",
+              M1 = "Completo (9 explicativas)",
+              M2 = "M1 sin age ni ftv",
+              M3 = "Solo historia clínica: smoke, ptl, ht, ui",
+              M4 = "M3 + lwt (sin raza)",
+              M5 = "M2 sin ht")
+```
+
+```{r cmp-ajustes, cache = TRUE, dependson = c("est-compilar", "dat-particion", "cmp-candidatos")}
+fits = lapply(candidatos, ajustar)       # misma prior base en todos los modelos
+```
+
+```{r cmp-loo}
+loos = lapply(fits, loo)                 # PSIS-LOO a partir de log_lik
+comp = loo_compare(loos)
+diag_cand = sapply(fits, function(f) c(
+  div = get_num_divergent(f),
+  rhat = max(summary(f)$summary[, "Rhat"], na.rm = TRUE)))
+k_max = sapply(loos, function(l) max(pareto_k_values(l)))
+tab_cmp = data.frame(
+  Modelo = rownames(comp), Descripcion = desc_cand[rownames(comp)],
+  K = sapply(candidatos[rownames(comp)], length),
+  elpd = comp[, "elpd_loo"], se = comp[, "se_elpd_loo"], p_loo = comp[, "p_loo"],
+  dif = comp[, "elpd_diff"], se_dif = comp[, "se_diff"], row.names = NULL)
+tab_cmp$cociente = ifelse(tab_cmp$se_dif > 0, abs(tab_cmp$dif) / tab_cmp$se_dif, NA)
+mod_final = "M2"; vars_final = candidatos[[mod_final]]; fit_final = fits[[mod_final]]
+fila = function(m) tab_cmp[tab_cmp$Modelo == m, ]
+```
+
+## Modelos y criterio
+
+Proponemos seis modelos con distintas combinaciones de explicativas (Tabla
+\@ref(tab:cmp-tab-loo)). M0, con solo el intercepto, es la referencia sin información. M1 es el
+completo. M2 quita las dos variables cuya posterior en M1 está centrada en cero (`age` y `ftv`).
+M3 se queda solo con la historia clínica y el hábito de fumar. M4 y M5 sirven para ver qué aportan
+la raza y la hipertensión. Todos usan la misma prior base, de modo que las diferencias se deben
+solo a las variables incluidas. Ninguno tuvo transiciones divergentes, y el $\widehat R$ máximo de
+todos los modelos fue `r fmt(max(diag_cand["rhat", ]), 3)`.
+
+Como criterio usamos el visto en el tema 7: la capacidad predictiva fuera de muestra, medida con
+la validación cruzada dejando uno fuera aproximada por muestreo de importancia suavizado de
+Pareto (PSIS-LOO) del paquete `loo` [@apuntes2026]. Esta estima la densidad predictiva logarítmica
+esperada
+$$\widehat{\mathrm{elpd}}_{\text{loo}}=\sum_{i=1}^{n}\log p(y_i\mid \boldsymbol y_{-i}),$$
+a partir de la `log_lik` que guarda Stan, sin reajustar el modelo $n$ veces. Además, `loo` da un
+error estándar, y `loo_compare` da la diferencia con el mejor modelo y su error estándar
+(`se_diff`). Así la incertidumbre de la comparación queda explícita. Según la regla del tema,
+una diferencia es relevante cuando $|\Delta\mathrm{elpd}|$ supera dos o tres veces su error
+estándar. Los diagnósticos de Pareto son buenos en todos los modelos: el $\hat k$ máximo es
+`r fmt(max(k_max), 2)`, menor que 0,7, así que la aproximación es fiable. No usamos factores de Bayes:
+como se vio en clase, dependen mucho de la escala de las priors y necesitarían *bridge sampling*.
+Además, $\exp(\Delta\mathrm{elpd})$ no es un factor de Bayes.
+
+```{r cmp-tab-loo}
+kable(tab_cmp, digits = c(0, 0, 0, 2, 2, 2, 2, 2, 2), booktabs = TRUE,
+      col.names = c("Modelo", "Descripción", "K", "elpd\\_loo", "EE", "p\\_loo",
+                    "$\\Delta$elpd", "EE($\\Delta$)", "$|\\Delta|$/EE"), escape = FALSE,
+      caption = "Comparación por PSIS-LOO en entrenamiento, ordenada de mejor a peor. K es el número de explicativas, p\\_loo el número efectivo de parámetros y $\\Delta$elpd la diferencia con el mejor modelo.") |>
+  kable_styling(latex_options = "hold_position", font_size = 8.5)
+```
+
+## Resultados y elección del modelo final
+
+La comparación deja tres conclusiones.
+
+1. **Las explicativas aportan.** M0 es claramente el peor:
+   $\Delta\mathrm{elpd}=`r fmt_m(fila("M0")$dif, 1)`$ con error $`r fmt_m(fila("M0")$se_dif, 1)`$,
+   un cociente de `r fmt(fila("M0")$cociente, 1)`, en el límite de la regla.
+2. **Entre los modelos con explicativas no hay un ganador claro.** M5, M2 y M4 están a menos de
+   un error estándar entre sí, y M1 y M3 están a menos de dos. Que M5 quede primero es casi un
+   empate (frente a M2, $\Delta\mathrm{elpd}=`r fmt_m(fila("M2")$dif, 1)`$ con error
+   $`r fmt_m(fila("M2")$se_dif, 1)`$), y otra muestra de entrenamiento podría cambiar el orden.
+3. **Quitar `age` y `ftv` no empeora la predicción.** M2 queda incluso por delante de M1, con
+   menos parámetros efectivos (`r fmt(fila("M2")$p_loo, 1)` frente a `r fmt(fila("M1")$p_loo, 1)`).
+
+Como las diferencias entre los mejores modelos están dentro de su incertidumbre, la elección la
+decide un criterio de simplicidad e interpretación, siempre dentro del grupo que no se distingue
+del mejor. Elegimos M2 (`lwt`, `race`, `smoke`, `ptl`, `ht`, `ui`) como modelo final, por
+tres razones:
+
+- Es prácticamente igual que el mejor en elpd.
+- Elimina las dos variables sin efecto aparente en M1.
+- Mantiene la raza y la hipertensión. Quitarlas (M4 o M5) no mejora la predicción de forma
+  relevante y ocultaría su efecto, que es incierto pero en ambos casos probablemente positivo.
+  Preferimos dar ese efecto con su incertidumbre en lugar de fijarlo en cero.
+
+M4, más sencillo, sería una alternativa igual de defendible con estos datos.

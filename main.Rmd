@@ -1,0 +1,192 @@
+---
+title: "Regresión logística bayesiana del bajo peso al nacer con datos simulados inspirados en `MASS::birthwt`"
+author:
+  - "Fabián Alejandro Gutiérrez Peña"
+  - "Sergio Mínguez Cruces"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+lang: es-ES
+bibliography: referencias.bib
+csl: apa.csl
+link-citations: true
+output:
+  bookdown::pdf_document2:
+    keep_tex: true
+    number_sections: true
+    fig_caption: true
+    toc: false
+    includes:
+      in_header: preambulo.tex
+---
+
+```{r setup, include = FALSE}
+# --- Configuración común (convenciones compartidas por todas las secciones) ---
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.align = "center", fig.width = 7, fig.height = 3.2,
+                      out.width = "90%")
+options(OutDec = ",", scipen = 99)  # coma decimal; sin notación científica (semilla)
+knitr::opts_knit$set(root.dir = getwd())  # rutas relativas a la carpeta del proyecto (también en las secciones hijas)
+
+library(rstan)      # interfaz de R con Stan (NUTS)
+library(loo)        # PSIS-LOO y loo_compare
+library(bayesplot)  # trazas y comprobaciones predictivas
+library(ggplot2)
+library(patchwork)
+library(knitr)
+library(kableExtra)
+kableExtra::use_latex_packages()  # paquetes LaTeX de las tablas, aunque kableExtra ya estuviera cargado
+
+rstan_options(auto_write = TRUE)  # se guarda el modelo compilado
+options(mc.cores = min(4, parallel::detectCores()))
+
+theme_set(theme_minimal(base_size = 10))
+color_scheme_set("blue")
+col_main  = "#2C6E91"   # posterior / modelo
+col_alt   = "#D1495B"   # observado / referencia
+col_prior = "#8C8C8C"   # prior
+
+# Formato de números para el texto
+fmt   = function(x, d = 3) format(round(x, d), nsmall = d, decimal.mark = ",")
+fmt_m = function(x, d = 3) gsub(",", "{,}", fmt(x, d))   # dentro de fórmulas LaTeX
+pct   = function(x, d = 1) paste0(format(round(100 * x, d), nsmall = d, decimal.mark = ","), " %")
+
+# Semillas (reproducibilidad)
+semilla_datos     = 50628900  # NIF sin letras de Sergio Mínguez Cruces (simulación en R)
+semilla_particion = 2026      # partición estratificada 80/20
+semilla_stan      = 2026      # muestreo NUTS de Stan
+semilla_sim       = 2026      # simulaciones auxiliares (predictiva a priori)
+nivel = 0.95                  # nivel de los intervalos de credibilidad
+cadenas = 4; iteraciones = 2000  # 1000 de calentamiento + 1000 de muestreo por cadena
+```
+
+
+```{r child = "secciones/01_datos.Rmd"}
+```
+
+```{r child = "secciones/02_modelo.Rmd"}
+```
+
+```{r child = "secciones/03_estimacion.Rmd"}
+```
+
+```{r child = "secciones/04_comparacion.Rmd"}
+```
+
+```{r child = "secciones/05_ppc.Rmd"}
+```
+
+```{r child = "secciones/06_interpretacion.Rmd"}
+```
+
+```{r child = "secciones/07_sensibilidad.Rmd"}
+```
+
+```{r child = "secciones/08_prediccion.Rmd"}
+```
+
+```{r child = "secciones/09_conclusiones.Rmd"}
+```
+
+\newpage
+
+# Referencias {-}
+
+<div id="refs"></div>
+
+\newpage
+
+# Anexo A: reproducibilidad {-}
+
+```{r anexo-versiones}
+versiones = data.frame(
+  Elemento = c("R", "Stan (vía rstan)", "rstan", "StanHeaders", "loo", "bayesplot",
+               "Semilla de la simulación (NIF, R)", "Semilla de la partición",
+               "Semilla de Stan", "Cadenas e iteraciones"),
+  Valor = c(paste(R.version$major, R.version$minor, sep = "."), rstan::stan_version(),
+            as.character(packageVersion("rstan")), as.character(packageVersion("StanHeaders")),
+            as.character(packageVersion("loo")), as.character(packageVersion("bayesplot")),
+            semilla_datos, semilla_particion, semilla_stan,
+            paste0(cadenas, " cadenas de ", iteraciones, " iteraciones (", iteraciones/2,
+                   " de calentamiento)")))
+kable(versiones, booktabs = TRUE, caption = "Versiones de los programas y semillas empleadas.") |>
+  kable_styling(latex_options = "hold_position", font_size = 9)
+```
+
+Los datos se generan con la función `simular_birthwt()` facilitada con la práctica, sin modificar,
+en **R** y con la semilla `r semilla_datos`. Una misma semilla no produce la misma muestra en Python.
+
+
+\newpage
+
+# Anexo B: código de Stan {-}
+
+Modelo de regresión logística usado en todos los ajustes (`stan/logistica.stan`).
+
+```{stan anexo-stan, output.var = "mod_anexo", eval = FALSE, echo = TRUE, code = readLines("stan/logistica.stan")}
+```
+
+# Anexo C: función de simulación {-}
+
+Función facilitada con la práctica (`R/simular_birthwt.R`), sin modificar.
+
+```{r anexo-simulacion, eval = FALSE, echo = TRUE, code = readLines("R/simular_birthwt.R")}
+```
+
+# Anexo D: código R del informe {-}
+
+Código de todas las secciones, en el orden en que se ejecuta. Reproduce todos los resultados,
+tablas y figuras del documento.
+
+```{r anexo-etiquetas, include = FALSE}
+etiquetas = knitr::all_labels()
+por_prefijo = function(p) grep(paste0("^", p, "-"), etiquetas, value = TRUE)
+```
+
+## Configuración {-}
+
+```{r anexo-setup, ref.label = "setup", echo = TRUE, eval = FALSE}
+```
+
+## Sección 1: datos y partición {-}
+
+```{r anexo-dat, ref.label = por_prefijo("dat"), echo = TRUE, eval = FALSE}
+```
+
+## Sección 2: modelo y distribuciones a priori {-}
+
+```{r anexo-mod, ref.label = por_prefijo("mod"), echo = TRUE, eval = FALSE}
+```
+
+## Sección 3: estimación y diagnósticos {-}
+
+```{r anexo-est, ref.label = por_prefijo("est"), echo = TRUE, eval = FALSE}
+```
+
+## Sección 4: comparación de modelos {-}
+
+```{r anexo-cmp, ref.label = por_prefijo("cmp"), echo = TRUE, eval = FALSE}
+```
+
+## Sección 5: comprobaciones predictivas a posteriori {-}
+
+```{r anexo-ppc, ref.label = por_prefijo("ppc"), echo = TRUE, eval = FALSE}
+```
+
+## Sección 6: coeficientes y razones de odds {-}
+
+```{r anexo-int, ref.label = por_prefijo("int"), echo = TRUE, eval = FALSE}
+```
+
+## Sección 7: sensibilidad a la prior {-}
+
+```{r anexo-sen, ref.label = por_prefijo("sen"), echo = TRUE, eval = FALSE}
+```
+
+## Sección 8: predicción en test {-}
+
+```{r anexo-pre, ref.label = por_prefijo("pre"), echo = TRUE, eval = FALSE}
+```
+
+## Anexo A: tabla de versiones {-}
+
+```{r anexo-ver, ref.label = "anexo-versiones", echo = TRUE, eval = FALSE}
+```

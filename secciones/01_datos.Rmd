@@ -1,0 +1,89 @@
+# Datos y partición entrenamiento/test {#sec-datos}
+
+```{r dat-simulacion}
+# Datos: función de simulación facilitada con la práctica, en R, con la semilla del NIF
+source("R/simular_birthwt.R")
+d = simular_birthwt(semilla_datos)
+d$bwt = NULL               # bwt determina low (low = 1 si bwt < 2500): no se usa
+n = nrow(d)
+```
+
+Generamos los datos con la función `simular_birthwt()` facilitada con la práctica, en R y con la
+semilla `r semilla_datos` (el NIF sin letra de Sergio Mínguez Cruces). La muestra imita la base
+`birthwt` del paquete `MASS` de R [@venables2002], recogida originalmente por @hosmer1989, y tiene
+$n=`r n`$ madres y 10 variables. La respuesta es `low`, que vale 1 si el recién nacido pesa
+menos de 2500 g. La variable `bwt` (peso en gramos) se elimina antes de empezar porque define
+directamente la respuesta. Las explicativas son la edad de la madre (`age`, años), su peso en la
+última menstruación (`lwt`, libras), la raza (`race`: 1 = blanca, 2 = negra, 3 = otra), si fuma
+durante el embarazo (`smoke`), el número de partos prematuros previos (`ptl`), la hipertensión
+(`ht`), la irritabilidad uterina (`ui`) y el número de visitas médicas en el primer trimestre
+(`ftv`).
+
+## Partición estratificada 80/20
+
+```{r dat-particion}
+# Partición aleatoria reproducible y estratificada por low: se toma el 80 % de cada clase
+set.seed(semilla_particion)
+id1 = which(d$low == 1); id0 = which(d$low == 0)
+id_train = sort(c(sample(id1, round(0.8 * length(id1))),
+                  sample(id0, round(0.8 * length(id0)))))
+train = d[id_train, ]; test = d[-id_train, ]
+n_tr = nrow(train); n_te = nrow(test)
+```
+
+Dentro de cada clase de `low` tomamos al azar el 80 % de las observaciones para entrenamiento (con
+`set.seed(`r semilla_particion`)`), y el resto queda para test. Así las dos partes conservan la
+proporción de bajo peso de la muestra completa: `r pct(mean(d$low))` en total, `r pct(mean(train$low))`
+en entrenamiento ($n=`r n_tr`$) y `r pct(mean(test$low))` en test ($n=`r n_te`$). A partir de aquí
+solo se usa el conjunto de entrenamiento. El de test no se vuelve a tocar hasta la
+Sección \@ref(sec-prediccion).
+
+```{r dat-tab-resumen}
+# Resumen descriptivo (solo entrenamiento) por clase de low
+resumen_var = function(x, low) c(mean(x[low == 0]), mean(x[low == 1]))
+vars = c("age", "lwt", "smoke", "ptl", "ht", "ui", "ftv")
+tab_desc = t(sapply(vars, function(v) resumen_var(train[[v]], train$low)))
+tab_desc = rbind(tab_desc,
+                 "race = 2" = resumen_var(train$race == 2, train$low),
+                 "race = 3" = resumen_var(train$race == 3, train$low))
+tab_desc = data.frame(Variable = rownames(tab_desc),
+                      Total = c(sapply(vars, function(v) mean(train[[v]])),
+                                mean(train$race == 2), mean(train$race == 3)),
+                      tab_desc, row.names = NULL)
+names(tab_desc)[3:4] = c("low = 0", "low = 1")
+kable(tab_desc, digits = 2, booktabs = TRUE,
+      caption = paste0("Medias de las explicativas en el conjunto de entrenamiento (n = ", n_tr,
+                       "), total y por clase de low. En las binarias, la media es la proporción.")) |>
+  kable_styling(latex_options = "hold_position", font_size = 9)
+```
+
+La Tabla \@ref(tab:dat-tab-resumen) resume el conjunto de entrenamiento. Las madres con hijos de
+bajo peso fuman más, tienen más partos prematuros previos e irritabilidad uterina más a menudo, y
+pesan algo menos. La hipertensión es muy rara: solo hay `r sum(train$ht)` casos en entrenamiento.
+Esto será importante al elegir las a priori, porque con tan pocos casos el coeficiente de `ht` lo
+determina casi por completo la prior.
+
+## Codificación y escalado
+
+```{r dat-transformacion}
+# Transformaciones estimadas SOLO con entrenamiento y guardadas para aplicarlas al test
+escala = list(m_age = mean(train$age), s_age = sd(train$age),
+              m_lwt = mean(train$lwt), s_lwt = sd(train$lwt))
+disenyo = function(df, e = escala) {
+  data.frame(age_z = (df$age - e$m_age) / e$s_age,   # edad estandarizada
+             lwt_z = (df$lwt - e$m_lwt) / e$s_lwt,   # peso estandarizado
+             race2 = as.integer(df$race == 2),       # referencia: race = 1 (blanca)
+             race3 = as.integer(df$race == 3),
+             smoke = df$smoke, ptl = df$ptl, ht = df$ht, ui = df$ui, ftv = df$ftv)
+}
+X_tr = as.matrix(disenyo(train)); y_tr = train$low
+X_te = as.matrix(disenyo(test));  y_te = test$low   # mismas medias y desviaciones de train
+```
+
+Las dos variables continuas se estandarizan con la media y la desviación típica del
+entrenamiento: `age` con $`r fmt_m(escala$m_age, 2)`$ y $`r fmt_m(escala$s_age, 2)`$ años, y `lwt` con
+$`r fmt_m(escala$m_lwt, 2)`$ y $`r fmt_m(escala$s_lwt, 2)`$ libras. Con esos mismos valores se
+transforma después el test, sin volver a estimarlos. La raza es categórica: usamos dos variables
+indicadoras, `race2` y `race3`, con la categoría de referencia `race = 1` (blanca). Las
+binarias `smoke`, `ht` y `ui` se dejan en 0/1, y los recuentos `ptl` y `ftv` en su escala
+original, de modo que su coeficiente es el efecto de un parto prematuro o una visita adicional.

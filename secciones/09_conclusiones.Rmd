@@ -1,0 +1,29 @@
+# Conclusiones {#sec-conclusiones}
+
+Todas las conclusiones se refieren al conjunto de datos simulado con la semilla `r semilla_datos`.
+No son evidencia sobre el bajo peso al nacer en una población real.
+
+1. **Datos y modelo.** Separamos un 80 % estratificado para entrenamiento ($n=`r n_tr`$). En él
+   estimamos el escalado y tomamos todas las decisiones. Ajustamos una regresión logística
+   bayesiana con enlace logit, con la raza como categórica (referencia: blanca) y con a priori
+   normales débilmente informativas, $\alpha\sim\mathcal N(0,2^2)$ y $\beta_k\sim\mathcal N(0,1)$,
+   justificadas por la escala de las explicativas y por una comprobación predictiva a priori. Stan
+   convergió sin problemas: $\widehat R\le1{,}01$, tamaños efectivos de miles y ninguna transición
+   divergente.
+2. **Selección.** Según PSIS-LOO, las explicativas mejoran claramente al modelo nulo. Entre los
+   candidatos con explicativas, las diferencias quedan dentro de su error estándar. Elegimos M2
+   (`lwt`, `race`, `smoke`, `ptl`, `ht`, `ui`), que quita la edad y las visitas, cuyos efectos están
+   centrados en cero, sin perder capacidad predictiva. Las comprobaciones predictivas a posteriori,
+   por subgrupos y de calibración, no muestran ningún aspecto de los datos mal reproducido.
+3. **Efectos.** Fumar, la irritabilidad uterina y los partos prematuros previos aumentan las odds
+   de bajo peso con probabilidad a posteriori alta. Un mayor peso de la madre las reduce. El
+   efecto de la raza es probablemente positivo pero incierto, y el de la hipertensión no se puede
+   estimar con `r sum(train$ht)` casos: su posterior la determina casi por completo la prior.
+4. **Sensibilidad.** Cambiar la prior, desde $\mathcal N(0,0{,}5^2)$ hasta la plana, no cambia
+   el signo ni la conclusión de los efectos relevantes. Sí afecta al coeficiente de `ht` y, con él,
+   a las predicciones de las madres hipertensas, y con las priors vagas el elpd empeora algo. Las
+   priors débilmente informativas son necesarias justo donde los datos no informan.
+5. **Predicción.** En test, el modelo final mejora la densidad predictiva logarítmica del modelo
+   nulo. Sus probabilidades son útiles para ordenar a las madres por riesgo, aunque con el umbral
+   0,5 detecta pocos casos. Con solo `r n_te` madres de test, las métricas de clasificación son muy
+   variables.

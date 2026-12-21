@@ -1,0 +1,82 @@
+# Interpretación de coeficientes y razones de odds {#sec-interpretacion}
+
+```{r int-or}
+post_f = rstan::extract(fit_final, pars = c("alpha", "beta"))
+post_f$alpha = as.vector(post_f$alpha)
+B = post_f$beta; colnames(B) = vars_final
+OR = exp(B)
+tab_or = data.frame(
+  Variable = vars_final,
+  b_med = apply(B, 2, median), b_lo = apply(B, 2, quantile, 0.025), b_hi = apply(B, 2, quantile, 0.975),
+  or_med = apply(OR, 2, median), or_lo = apply(OR, 2, quantile, 0.025), or_hi = apply(OR, 2, quantile, 0.975),
+  p_pos = colMeans(B > 0), row.names = NULL)
+p_ref = plogis(post_f$alpha)       # probabilidad de bajo peso de la madre de referencia
+or_lwt_sd = 1 / exp(B[, "lwt_z"])  # odds ratio por una DT MENOS de peso
+lwt_10 = exp(-10 / escala$s_lwt * B[, "lwt_z"])  # OR por 10 libras menos
+q = function(x, d = 2) paste0(fmt(median(x), d), " [", fmt(quantile(x, 0.025), d), "; ",
+                              fmt(quantile(x, 0.975), d), "]")
+```
+
+En regresión logística, $\beta_k$ es el cambio en el logaritmo de las odds de bajo peso cuando la
+variable $x_k$ aumenta en una unidad y el resto se mantienen fijas. Es más fácil de leer en la
+escala de las odds: la razón de odds $\mathrm{OR}_k=e^{\beta_k}$ es el factor por el que se
+multiplican las odds. Como en un modelo bayesiano tenemos simulaciones de $\beta_k$, la
+distribución a posteriori de $\mathrm{OR}_k$ se obtiene aplicando la exponencial a cada
+simulación. No hace falta ninguna aproximación (método delta) para dar sus intervalos. Damos la
+mediana de la OR en lugar de la media porque la exponencial hace la distribución asimétrica y
+la mediana es invariante: $\mathrm{mediana}(e^{\beta})=e^{\mathrm{mediana}(\beta)}$. Añadimos la
+probabilidad a posteriori de que el efecto sea positivo, $P(\beta_k>0\mid\boldsymbol y)=P(\mathrm{OR}_k>1\mid\boldsymbol y)$.
+
+```{r int-tab-or}
+tab_or$Variable = gsub("_", "\\\\_", tab_or$Variable)  # escape de LaTeX
+kable(tab_or, digits = c(0, 2, 2, 2, 2, 2, 2, 3), booktabs = TRUE,
+      col.names = c("Variable", "Mediana", "2,5 \\%", "97,5 \\%", "Mediana", "2,5 \\%", "97,5 \\%",
+                    "$P(\\beta>0\\mid y)$"), escape = FALSE,
+      caption = "Modelo final M2: coeficientes y razones de odds a posteriori (mediana e intervalo de credibilidad al 95 \\%).") |>
+  add_header_above(c(" " = 1, "Coeficiente $\\\\beta$" = 3, "Razón de odds $e^{\\\\beta}$" = 3, " " = 1),
+                   escape = FALSE) |>
+  kable_styling(latex_options = "hold_position", font_size = 9)
+```
+
+```{r int-fig-or, fig.height = 2.4, fig.cap = "Distribución a posteriori de las razones de odds del modelo final (escala logarítmica). Punto: mediana; trazo grueso: intervalo del 50 \\%; trazo fino: intervalo del 95 \\%. La línea discontinua marca OR = 1 (sin efecto)."}
+df_or = data.frame(Variable = factor(vars_final, levels = rev(vars_final)),
+                   med = tab_or$or_med, lo = tab_or$or_lo, hi = tab_or$or_hi,
+                   lo50 = apply(OR, 2, quantile, 0.25), hi50 = apply(OR, 2, quantile, 0.75))
+ggplot(df_or, aes(y = Variable)) +
+  geom_vline(xintercept = 1, linetype = 2, colour = col_prior) +
+  geom_errorbarh(aes(xmin = lo, xmax = hi), height = 0, colour = col_main, linewidth = 0.5) +
+  geom_errorbarh(aes(xmin = lo50, xmax = hi50), height = 0, colour = col_main, linewidth = 1.6) +
+  geom_point(aes(x = med), colour = col_alt, size = 2) +
+  scale_x_log10(breaks = c(0.25, 0.5, 1, 2, 4, 8, 16)) +
+  labs(x = "Razón de odds (escala log)", y = NULL)
+```
+
+La Tabla \@ref(tab:int-tab-or) y la Figura \@ref(fig:int-fig-or) resumen el modelo final.
+Interpretamos cada efecto como "con las demás variables fijas", y siempre dentro de los datos
+simulados:
+
+- **Tabaco.** Fumar durante el embarazo multiplica las odds de bajo peso por
+  `r q(OR[, "smoke"])`, con $P(\mathrm{OR}>1)=`r fmt_m(tab_or$p_pos[tab_or$Variable == "smoke"], 3)`$.
+  Es el efecto más claro del modelo.
+- **Irritabilidad uterina.** `ui` multiplica las odds por `r q(OR[, "ui"])`. La probabilidad de un
+  efecto positivo es también muy alta.
+- **Partos prematuros previos.** Cada parto prematuro adicional multiplica las odds por
+  `r q(OR[, "ptl"])`. El intervalo roza el 1 porque hay pocas madres con `ptl` > 0, pero
+  $P(\mathrm{OR}>1)=`r fmt_m(tab_or$p_pos[tab_or$Variable == "ptl"], 3)`$.
+- **Peso de la madre.** El coeficiente es negativo: una desviación típica más de peso
+  ($`r fmt_m(escala$s_lwt, 1)`$ libras) multiplica las odds por `r q(OR[, "lwt_z"])`. Dicho al
+  revés, 10 libras menos las multiplican por `r q(lwt_10)`.
+- **Raza.** Respecto a la categoría de referencia (blanca), las madres negras tienen odds
+  `r q(OR[, "race2"])` veces mayores, y las de otra raza `r q(OR[, "race3"])`. Los dos intervalos
+  incluyen el 1: el efecto es probablemente positivo en el primer caso
+  ($P=`r fmt_m(tab_or$p_pos[tab_or$Variable == "race2"], 2)`$), pero muy incierto en el segundo.
+- **Hipertensión.** Su OR tiene el intervalo más ancho, `r q(OR[, "ht"])`. Con
+  `r sum(train$ht)` casos en entrenamiento, la posterior de su coeficiente es prácticamente la prior
+  $\mathcal N(0,1)$ algo desplazada. Los datos no permiten decir casi nada de este efecto, y es la
+  variable en la que más influye la elección de la prior (Sección \@ref(sec-sensibilidad)).
+
+El intercepto se traduce en la probabilidad de bajo peso de la madre de referencia (blanca, no
+fumadora, sin antecedentes y de peso medio): `r q(p_ref, 3)`. Las razones de odds no son
+cocientes de probabilidades. Por ejemplo, para esa madre de referencia, fumar pasa la probabilidad
+de bajo peso de `r fmt(median(p_ref), 2)` a
+`r fmt(median(plogis(post_f$alpha + B[, "smoke"])), 2)` en mediana.

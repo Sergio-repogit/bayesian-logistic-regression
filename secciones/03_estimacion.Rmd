@@ -1,0 +1,106 @@
+# Estimación a posteriori y diagnósticos {#sec-estimacion}
+
+```{r est-compilar, cache = TRUE}
+# Se compila una sola vez; sirve para todos los modelos candidatos y priors
+mod_stan = stan_model("stan/logistica.stan")
+```
+
+```{r est-funcion-ajuste}
+# Ajusta el modelo con las columnas 'vars' de la matriz de diseño de entrenamiento
+ajustar = function(vars, sd_a = sd_alpha, sd_b = sd_beta, plana = 0) {
+  X = X_tr[, vars, drop = FALSE]
+  datos_stan = list(N = n_tr, K = ncol(X), X = X, y = y_tr,
+                    sd_alpha = sd_a, sd_beta = sd_b, plana = plana)
+  sampling(mod_stan, data = datos_stan, chains = cadenas, iter = iteraciones,
+           seed = semilla_stan, refresh = 0)
+}
+vars_M1 = c("age_z", "lwt_z", "race2", "race3", "smoke", "ptl", "ht", "ui", "ftv")
+```
+
+```{r est-ajuste-M1, cache = TRUE, dependson = c("est-compilar", "dat-particion")}
+fit_M1 = ajustar(vars_M1)
+```
+
+```{r est-diagnosticos}
+pars_M1 = c("alpha", paste0("beta[", seq_along(vars_M1), "]"))
+nombres_M1 = c("alpha", vars_M1)
+res_M1 = summary(fit_M1, pars = pars_M1, probs = c(0.025, 0.5, 0.975))$summary
+colnames(res_M1) = c("mean", "se_mean", "sd", "2.5%", "50%", "97.5%", "n_eff", "Rhat")  # OutDec = "," cambiaría los nombres
+n_div = get_num_divergent(fit_M1)               # transiciones divergentes
+n_tree = get_num_max_treedepth(fit_M1)          # saturaciones de la profundidad del árbol
+bfmi = get_bfmi(fit_M1)                         # E-BFMI por cadena
+```
+
+## Procedimiento de estimación
+
+La posterior $p(\alpha,\boldsymbol\beta\mid\boldsymbol y)$ no tiene forma cerrada, así que la
+aproximamos por simulación con Stan desde R con `rstan`, siguiendo el tema 7 de los apuntes [@apuntes2026]. Stan usa
+Monte Carlo hamiltoniano con el muestreador NUTS: en cada iteración
+simula una trayectoria por la superficie de la log-posterior con el integrador *leapfrog* y la
+detiene cuando empezaría a dar la vuelta. Lanzamos `r cadenas` cadenas de `r iteraciones`
+iteraciones, con semilla `r semilla_stan`. Las primeras `r iteraciones/2` de cada cadena son de
+calentamiento, en el que Stan adapta el tamaño de paso y la métrica, y se descartan. Quedan
+`r cadenas * iteraciones / 2` simulaciones de la posterior. No hace falta aclarar (*thinning*)
+porque la autocorrelación de NUTS es baja.
+
+## Diagnósticos de convergencia
+
+Seguimos los diagnósticos vistos en el tema 7 para el modelo completo M1. La Figura
+\@ref(fig:est-fig-trazas) muestra las trazas después del calentamiento. Las cuatro cadenas se
+mezclan y recorren la misma región sin tendencias ni tramos atascados: el aspecto de "oruga peluda"
+que se espera de una cadena estacionaria.
+
+```{r est-fig-trazas, fig.height = 3.6, fig.cap = "Trazas de las cuatro cadenas (tras el calentamiento) para los parámetros del modelo completo M1."}
+post_M1 = as.array(fit_M1, pars = pars_M1)
+dimnames(post_M1)[[3]] = nombres_M1
+mcmc_trace(post_M1, facet_args = list(ncol = 5)) +
+  theme(legend.position = "bottom", axis.text = element_text(size = 6),
+        strip.text = element_text(size = 8))
+```
+
+Los diagnósticos numéricos (Tabla \@ref(tab:est-tab-posterior)) confirman lo que se ve en las
+trazas:
+
+- El $\widehat R$ más alto es `r fmt(max(res_M1[, "Rhat"]), 3)`, por debajo del umbral de 1,01, así
+  que las cadenas convergen a la misma distribución.
+- El tamaño muestral efectivo más bajo es `r round(min(res_M1[, "n_eff"]))` de
+  `r cadenas * iteraciones / 2` simulaciones. Es más que suficiente para medias e intervalos al
+  95 %, y el error de Monte Carlo, $\mathrm{MCSE}\approx\mathrm{sd}/\sqrt{n_{\text{eff}}}$, es
+  despreciable frente a la desviación a posteriori.
+- Hay `r n_div` transiciones divergentes y `r n_tree` iteraciones que alcanzan la profundidad
+  máxima del árbol.
+- El E-BFMI va de `r fmt(min(bfmi), 2)` a `r fmt(max(bfmi), 2)` según la cadena, por encima del
+  valor 0,3 que indicaría problemas para explorar la energía.
+
+La geometría de la posterior es sencilla, así que no hace falta reparametrizar ni tocar
+`adapt_delta`.
+
+## Estimaciones a posteriori e intervalos de credibilidad
+
+```{r est-tab-posterior}
+tab_post = data.frame(Parametro = nombres_M1, res_M1[, c("mean", "sd", "2.5%", "50%", "97.5%")],
+                      n_eff = round(res_M1[, "n_eff"]), Rhat = res_M1[, "Rhat"], row.names = NULL)
+names(tab_post)[1:6] = c("Parámetro", "Media", "DT", "2,5 %", "Mediana", "97,5 %")
+kable(tab_post, digits = c(0, 3, 3, 3, 3, 3, 0, 3), booktabs = TRUE,
+      caption = "Resumen a posteriori del modelo completo M1 (prior base): media, desviación típica, mediana, intervalo de credibilidad al 95 \\% de colas iguales, tamaño muestral efectivo y $\\widehat R$.") |>
+  kable_styling(latex_options = "hold_position", font_size = 9)
+```
+
+Para cada parámetro damos la media y la mediana a posteriori como estimaciones puntuales, y el
+intervalo de credibilidad al 95 % de colas iguales, formado por los cuantiles 2,5 % y 97,5 %
+de las simulaciones. Su lectura es la bayesiana: dado el modelo y los datos de entrenamiento, el
+parámetro está en el intervalo con probabilidad 0,95.
+
+En el modelo completo hay tres variables cuyo intervalo no contiene el cero, y una cuarta que queda al borde:
+
+- `smoke`: media $`r fmt_m(res_M1[6, "mean"], 2)`$;
+- `ui`: media $`r fmt_m(res_M1[9, "mean"], 2)`$;
+- `lwt_z`: media $`r fmt_m(res_M1[3, "mean"], 2)`$, negativa, de modo que a más peso de la madre
+  menos riesgo;
+- `ptl`, media $`r fmt_m(res_M1[7, "mean"], 2)`$, cuyo intervalo empieza justo por debajo del cero.
+
+En cambio, `age_z` y `ftv` tienen posteriores centradas cerca de cero y con intervalos amplios en
+los dos sentidos. El coeficiente de `ht` tiene la desviación típica más grande,
+$`r fmt_m(res_M1[8, "sd"], 2)`$, casi la de la prior: con `r sum(train$ht)` casos los datos apenas
+aprenden sobre él. Interpretamos los efectos en la escala de las odds en la Sección
+\@ref(sec-interpretacion), ya con el modelo seleccionado.
