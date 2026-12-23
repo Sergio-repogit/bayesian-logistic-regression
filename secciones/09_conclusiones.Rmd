@@ -23,7 +23,10 @@ No son evidencia sobre el bajo peso al nacer en una población real.
    el signo ni la conclusión de los efectos relevantes. Sí afecta al coeficiente de `ht` y, con él,
    a las predicciones de las madres hipertensas, y con las priors vagas el elpd empeora algo. Las
    priors débilmente informativas son necesarias justo donde los datos no informan.
-5. **Predicción.** En test, el modelo final mejora la densidad predictiva logarítmica del modelo
+5. **Bayes variacional.** Con `vb()` las medias coinciden con las de NUTS, pero meanfield
+   infravalora la incertidumbre y tiene $\hat k>0{,}7$. Fullrank es aceptable. Con un problema de
+   este tamaño, NUTS es rápido y preferible.
+6. **Predicción.** En test, el modelo final mejora la densidad predictiva logarítmica del modelo
    nulo. Sus probabilidades son útiles para ordenar a las madres por riesgo, aunque con el umbral
    0,5 detecta pocos casos. Con solo `r n_te` madres de test, las métricas de clasificación son muy
    variables.

@@ -1,0 +1,112 @@
+# Aproximación por Bayes variacional {#sec-variacional}
+
+```{r vb-ajustes, cache = TRUE, dependson = c("est-compilar", "dat-particion", "cmp-candidatos")}
+# Mismo modelo, datos y prior que el modelo final; solo cambia sampling() por vb() (según se dio en clase)
+datos_vb = list(N = n_tr, K = length(vars_final), X = X_tr[, vars_final, drop = FALSE], y = y_tr,
+                sd_alpha = sd_alpha, sd_beta = sd_beta, plana = 0)
+t_vb = list()
+t_vb$meanfield = system.time(
+  fit_mf <- vb(mod_stan, data = datos_vb, algorithm = "meanfield", seed = semilla_stan,
+               output_samples = 4000, refresh = 0))[["elapsed"]]
+t_vb$fullrank = system.time(
+  fit_fr <- vb(mod_stan, data = datos_vb, algorithm = "fullrank", seed = semilla_stan,
+               output_samples = 4000, refresh = 0))[["elapsed"]]
+t_nuts = system.time(ajustar(vars_final))[["elapsed"]]   # NUTS con la misma configuración
+```
+
+```{r vb-resumen}
+pars_f = c("alpha", paste0("beta[", seq_along(vars_final), "]"))
+resumen_vb = function(fit, metodo) {
+  s = summary(fit, pars = pars_f, probs = c(0.025, 0.975))$summary
+  data.frame(metodo = metodo, Parametro = c("alpha", vars_final),
+             media = s[, 1], sd = s[, 3], lo = s[, 4], hi = s[, 5],
+             khat = if ("khat" %in% colnames(s)) s[, "khat"] else NA, row.names = NULL)
+}
+comp_vb = rbind(resumen_vb(fit_final, "NUTS"), resumen_vb(fit_mf, "VB meanfield"),
+                resumen_vb(fit_fr, "VB fullrank"))
+comp_vb$metodo = factor(comp_vb$metodo, levels = c("NUTS", "VB meanfield", "VB fullrank"))
+# Cociente de desviaciones típicas VB / NUTS (< 1: VB infravalora la incertidumbre)
+ratio_sd = function(m) comp_vb$sd[comp_vb$metodo == m] / comp_vb$sd[comp_vb$metodo == "NUTS"]
+r_mf = ratio_sd("VB meanfield"); r_fr = ratio_sd("VB fullrank")
+khat_mf = max(comp_vb$khat[comp_vb$metodo == "VB meanfield"])
+khat_fr = max(comp_vb$khat[comp_vb$metodo == "VB fullrank"])
+# Probabilidades predichas en entrenamiento (el test no se usa)
+p_metodo = function(fit) {
+  e = rstan::extract(fit, pars = c("alpha", "beta"))
+  colMeans(plogis(as.vector(e$alpha) + e$beta %*% t(X_tr[, vars_final])))
+}
+p_nuts = p_metodo(fit_final)
+dp_mf = max(abs(p_metodo(fit_mf) - p_nuts)); dp_fr = max(abs(p_metodo(fit_fr) - p_nuts))
+```
+
+Según se dio en clase, hay una alternativa más rápida al MCMC: el Bayes variacional, que en Stan se
+implementa como ADVI con la función `vb()`. En lugar de simular de la posterior, busca la
+distribución $q(\boldsymbol\theta)$ más próxima a ella, en divergencia de Kullback-Leibler, dentro
+de una familia de normales sobre los parámetros (transformados a $\mathbb R^d$). Para ello maximiza
+la cota inferior de la evidencia (ELBO). Stan ofrece dos familias:
+
+- `meanfield`: normales independientes, es decir, covarianza diagonal. Es la más rápida, pero
+  ignora las correlaciones entre parámetros.
+- `fullrank`: una normal multivariante con covarianza completa, que sí recoge esas correlaciones.
+
+Ajustamos el modelo final M2 con los mismos datos de entrenamiento y la misma prior base. Basta
+cambiar una línea de código, `sampling()` por `vb()`, como en el ejemplo de las diapositivas. Usamos
+las opciones por defecto, con semilla `r semilla_stan` y 4000 extracciones de $q$. VB no tiene
+cadenas, así que no hay $\widehat R$ ni tamaño muestral efectivo. Su diagnóstico es el
+$\hat k$ de Pareto (PSIS), que compara $q$ con la posterior exacta mediante muestreo de
+importancia. Según los apuntes, $\hat k<0{,}5$ es bueno, entre 0,5 y 0,7 aceptable, y por encima de
+0,7 indica que la aproximación no es fiable.
+
+```{r vb-fig, fig.height = 3.0, fig.cap = "Medias e intervalos al 95 \\% de los parámetros del modelo final según NUTS (referencia) y las dos aproximaciones variacionales."}
+ggplot(comp_vb, aes(x = media, y = metodo, colour = metodo)) +
+  geom_vline(xintercept = 0, linetype = 2, colour = col_prior) +
+  geom_errorbarh(aes(xmin = lo, xmax = hi), height = 0.25) +
+  geom_point(size = 1.6) +
+  facet_wrap(~ Parametro, nrow = 2, scales = "free_x") +
+  scale_colour_manual(values = c(col_main, col_alt, "#E09F3E"), guide = "none") +
+  scale_y_discrete(limits = rev) + scale_x_continuous(n.breaks = 4) +
+  labs(x = "Valor del parámetro", y = NULL) + theme(axis.text = element_text(size = 7))
+```
+
+```{r vb-tab}
+tab_vb = data.frame(Parametro = gsub("_", "\\\\_", c("alpha", vars_final)),  # escape de LaTeX
+                    NUTS = paste0(fmt(comp_vb$media[comp_vb$metodo == "NUTS"], 2), " (",
+                                  fmt(comp_vb$sd[comp_vb$metodo == "NUTS"], 2), ")"),
+                    MF = paste0(fmt(comp_vb$media[comp_vb$metodo == "VB meanfield"], 2), " (",
+                                fmt(comp_vb$sd[comp_vb$metodo == "VB meanfield"], 2), ")"),
+                    r_mf = r_mf, k_mf = comp_vb$khat[comp_vb$metodo == "VB meanfield"],
+                    FR = paste0(fmt(comp_vb$media[comp_vb$metodo == "VB fullrank"], 2), " (",
+                                fmt(comp_vb$sd[comp_vb$metodo == "VB fullrank"], 2), ")"),
+                    r_fr = r_fr, k_fr = comp_vb$khat[comp_vb$metodo == "VB fullrank"],
+                    check.names = FALSE)
+kable(tab_vb, digits = 2, booktabs = TRUE,
+      col.names = c("Parámetro", "Media (DT)", "Media (DT)", "DT/DT$_{\\text{NUTS}}$", "$\\hat k$",
+                    "Media (DT)", "DT/DT$_{\\text{NUTS}}$", "$\\hat k$"), escape = FALSE,
+      caption = "Modelo final: media y desviación típica a posteriori con NUTS y con las dos aproximaciones variacionales, cociente de desviaciones típicas respecto a NUTS y diagnóstico $\\hat k$ de cada parámetro.") |>
+  add_header_above(c(" " = 1, "NUTS" = 1, "VB meanfield" = 3, "VB fullrank" = 3)) |>
+  kable_styling(latex_options = "hold_position", font_size = 8.5)
+```
+
+La Figura \@ref(fig:vb-fig) y la Tabla \@ref(tab:vb-tab) comparan las dos aproximaciones con NUTS,
+que tomamos como referencia. Se ven los dos rasgos que describían los apuntes.
+
+1. **Las medias se aproximan bien.** En las dos variantes, las medias son parecidas a las de NUTS
+   y las probabilidades predichas para las madres de entrenamiento difieren como mucho
+   `r fmt(dp_mf, 3)` (meanfield) y `r fmt(dp_fr, 3)` (fullrank). Las conclusiones sobre el signo de
+   los efectos se mantienen.
+2. **La incertidumbre no siempre se aproxima bien.** Con meanfield, las desviaciones típicas van
+   del `r pct(min(r_mf), 0)` al `r pct(max(r_mf), 0)` de las de NUTS. La aproximación es
+   especialmente estrecha en el intercepto y en la raza, cuyos parámetros están correlacionados
+   entre sí (la referencia de la raza entra en el intercepto), y meanfield ignora esa correlación.
+   Su $\hat k$ máximo es `r fmt(khat_mf, 2)`, por encima de 0,7, así que no es fiable. Fullrank
+   recoge las correlaciones y su $\hat k$ máximo baja a `r fmt(khat_fr, 2)`, en la zona aceptable,
+   aunque sus desviaciones típicas no coinciden del todo con las de NUTS: en este caso tiende a
+   sobrestimarlas (del `r pct(min(r_fr), 0)` al `r pct(max(r_fr), 0)` de las de NUTS).
+
+En este problema y en nuestro ordenador, NUTS tarda `r fmt(t_nuts, 1)` s con 4 cadenas, frente a `r fmt(t_vb$meanfield, 1)` s y
+`r fmt(t_vb$fullrank, 1)` s de las dos variantes de VB. Con $n=`r n_tr`$ y `r length(vars_final) + 1`
+parámetros, el MCMC es barato y da intervalos exactos salvo error de Monte Carlo, así que lo
+mantenemos para todas las conclusiones. VB sería útil con muchos más datos o parámetros, y
+entonces fullrank sería la variante preferible, siempre comprobando su $\hat k$. Además, VB usa un
+algoritmo estocástico y su resultado cambia algo con la semilla, mientras que NUTS se estabiliza al
+aumentar las iteraciones.

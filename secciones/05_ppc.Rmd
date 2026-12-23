@@ -1,8 +1,8 @@
 # Comprobaciones predictivas a posteriori {#sec-ppc}
 
 ```{r ppc-calculo}
-# Réplicas y_rep generadas por Stan para el modelo final (S x n_tr)
-y_rep = rstan::extract(fit_final, pars = "y_rep")$y_rep
+# Réplicas y_pred generadas por Stan para el modelo final (S x n_tr)
+y_pred = rstan::extract(fit_final, pars = "y_pred")$y_pred
 p_post = plogis(as.vector(rstan::extract(fit_final, pars = "alpha")$alpha) +
                 rstan::extract(fit_final, pars = "beta")$beta %*% t(X_tr[, vars_final]))
 # Estadísticos T: proporción de low = 1 en distintos subgrupos de entrenamiento
@@ -15,7 +15,7 @@ grupos = list("Total" = rep(TRUE, n_tr),
               "Visitas ftv = 0" = train$ftv == 0)
 ppc = do.call(rbind, lapply(names(grupos), function(g) {
   idx = grupos[[g]]
-  t_rep = rowMeans(y_rep[, idx, drop = FALSE]); t_obs = mean(y_tr[idx])
+  t_rep = rowMeans(y_pred[, idx, drop = FALSE]); t_obs = mean(y_tr[idx])
   data.frame(grupo = g, n = sum(idx), t_obs = t_obs, rep_lo = quantile(t_rep, 0.025),
              rep_hi = quantile(t_rep, 0.975), p_val = mean(t_rep >= t_obs), row.names = NULL)
 }))
@@ -23,14 +23,14 @@ ppc = do.call(rbind, lapply(names(grupos), function(g) {
 p_media = colMeans(p_post)
 cortes = cut(p_media, quantile(p_media, 0:5/5), include.lowest = TRUE, labels = FALSE)
 calib = do.call(rbind, lapply(1:5, function(q) {
-  idx = cortes == q; t_rep = rowMeans(y_rep[, idx, drop = FALSE])
+  idx = cortes == q; t_rep = rowMeans(y_pred[, idx, drop = FALSE])
   data.frame(q = q, p_pred = mean(p_media[idx]), obs = mean(y_tr[idx]),
              lo = quantile(t_rep, 0.025), hi = quantile(t_rep, 0.975))
 }))
 ```
 
 Para ver si el modelo final reproduce los datos de entrenamiento, comparamos los datos observados
-con los replicados por el modelo. En cada una de las `r nrow(y_rep)` simulaciones de la posterior,
+con los replicados por el modelo. En cada una de las `r nrow(y_pred)` simulaciones de la posterior,
 Stan genera un conjunto $\boldsymbol y^{\text{rep}}$ con $y_i^{\text{rep}}\sim\text{Bernoulli}(p_i)$
 (bloque `generated quantities`). Sobre cada réplica calculamos un estadístico $T$ y lo comparamos
 con su valor observado $T(\boldsymbol y)$ mediante el $p$-valor predictivo a posteriori,

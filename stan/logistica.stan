@@ -21,10 +21,10 @@ model {
 }
 generated quantities {
   vector[N] log_lik;                  // log-verosimilitud puntual, para LOO
-  array[N] int y_rep;                 // datos replicados, para las comprobaciones predictivas
+  array[N] int y_pred;                 // datos replicados, para las comprobaciones predictivas
   for (n in 1:N) {
     real eta = alpha + X[n] * beta;
     log_lik[n] = bernoulli_logit_lpmf(y[n] | eta);
-    y_rep[n] = bernoulli_logit_rng(eta);
+    y_pred[n] = bernoulli_logit_rng(eta);
   }
 }

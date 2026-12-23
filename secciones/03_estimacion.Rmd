@@ -34,7 +34,7 @@ bfmi = get_bfmi(fit_M1)                         # E-BFMI por cadena
 ## Procedimiento de estimación
 
 La posterior $p(\alpha,\boldsymbol\beta\mid\boldsymbol y)$ no tiene forma cerrada, así que la
-aproximamos por simulación con Stan desde R con `rstan`, siguiendo el tema 7 de los apuntes [@apuntes2026]. Stan usa
+aproximamos por simulación con Stan desde R con `rstan` [@apuntes2026]. Stan usa
 Monte Carlo hamiltoniano con el muestreador NUTS: en cada iteración
 simula una trayectoria por la superficie de la log-posterior con el integrador *leapfrog* y la
 detiene cuando empezaría a dar la vuelta. Lanzamos `r cadenas` cadenas de `r iteraciones`
@@ -45,7 +45,7 @@ porque la autocorrelación de NUTS es baja.
 
 ## Diagnósticos de convergencia
 
-Seguimos los diagnósticos vistos en el tema 7 para el modelo completo M1. La Figura
+Seguimos los diagnósticos que se dieron en clase para el modelo completo M1. La Figura
 \@ref(fig:est-fig-trazas) muestra las trazas después del calentamiento. Las cuatro cadenas se
 mezclan y recorren la misma región sin tendencias ni tramos atascados: el aspecto de "oruga peluda"
 que se espera de una cadena estacionaria.
@@ -69,11 +69,15 @@ trazas:
   despreciable frente a la desviación a posteriori.
 - Hay `r n_div` transiciones divergentes y `r n_tree` iteraciones que alcanzan la profundidad
   máxima del árbol.
-- El E-BFMI va de `r fmt(min(bfmi), 2)` a `r fmt(max(bfmi), 2)` según la cadena, por encima del
-  valor 0,3 que indicaría problemas para explorar la energía.
+- El E-BFMI va de `r fmt(min(bfmi), 2)` a `r fmt(max(bfmi), 2)` según la cadena. No hay valores
+  bajos, que según se dio en clase advertirían de que el remuestreo del momento explora mal los
+  niveles de energía [@apuntes2026].
 
 La geometría de la posterior es sencilla, así que no hace falta reparametrizar ni tocar
-`adapt_delta`.
+`adapt_delta`. Estos mismos diagnósticos, junto con gráficos de pares y de autocorrelación, pueden
+revisarse de forma interactiva con `launch_shinystan(fit_M1)` del paquete `shinystan`, como se dio
+en clase. No lo incluimos porque genera una aplicación HTML que no se puede trasladar
+al PDF.
 
 ## Estimaciones a posteriori e intervalos de credibilidad
 

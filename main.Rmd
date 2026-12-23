@@ -39,7 +39,6 @@ rstan_options(auto_write = TRUE)  # se guarda el modelo compilado
 options(mc.cores = min(4, parallel::detectCores()))
 
 theme_set(theme_minimal(base_size = 10))
-color_scheme_set("blue")
 col_main  = "#2C6E91"   # posterior / modelo
 col_alt   = "#D1495B"   # observado / referencia
 col_prior = "#8C8C8C"   # prior
@@ -78,6 +77,9 @@ cadenas = 4; iteraciones = 2000  # 1000 de calentamiento + 1000 de muestreo por 
 ```
 
 ```{r child = "secciones/07_sensibilidad.Rmd"}
+```
+
+```{r child = "secciones/075_variacional.Rmd"}
 ```
 
 ```{r child = "secciones/08_prediccion.Rmd"}
@@ -181,7 +183,12 @@ por_prefijo = function(p) grep(paste0("^", p, "-"), etiquetas, value = TRUE)
 ```{r anexo-sen, ref.label = por_prefijo("sen"), echo = TRUE, eval = FALSE}
 ```
 
-## Sección 8: predicción en test {-}
+## Sección 8: Bayes variacional {-}
+
+```{r anexo-vb, ref.label = por_prefijo("vb"), echo = TRUE, eval = FALSE}
+```
+
+## Sección 9: predicción en test {-}
 
 ```{r anexo-pre, ref.label = por_prefijo("pre"), echo = TRUE, eval = FALSE}
 ```

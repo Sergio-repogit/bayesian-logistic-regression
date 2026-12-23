@@ -82,7 +82,7 @@ La Figura \@ref(fig:sen-fig) y la Tabla \@ref(tab:sen-tab) muestran tres comport
 2. **La hipertensión depende de la prior.** Con `r sum(train$ht)` casos, el intervalo de
    $\beta_{\text{ht}}$ se ensancha mucho al relajar la prior, y con la plana admite razones de
    odds de hasta $e^{`r fmt_m(ht_sen$hi[5], 1)`}\approx`r round(exp(ht_sen$hi[5]))`$. Es el fenómeno
-   de separación del tema 7 en pequeño: cuando los datos no informan sobre un parámetro, la
+   de separación que se dio en clase, en pequeño: cuando los datos no informan sobre un parámetro, la
    posterior es la prior. Que la prior base lo mantenga en valores razonables es lo que queríamos
    de ella.
 3. **Las predicciones cambian poco en promedio.** La diferencia media en la probabilidad predicha

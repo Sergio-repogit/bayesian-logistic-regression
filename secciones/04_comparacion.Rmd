@@ -47,14 +47,14 @@ la raza y la hipertensión. Todos usan la misma prior base, de modo que las dife
 solo a las variables incluidas. Ninguno tuvo transiciones divergentes, y el $\widehat R$ máximo de
 todos los modelos fue `r fmt(max(diag_cand["rhat", ]), 3)`.
 
-Como criterio usamos el visto en el tema 7: la capacidad predictiva fuera de muestra, medida con
+Como criterio usamos el que se dio en clase: la capacidad predictiva fuera de muestra, medida con
 la validación cruzada dejando uno fuera aproximada por muestreo de importancia suavizado de
 Pareto (PSIS-LOO) del paquete `loo` [@apuntes2026]. Esta estima la densidad predictiva logarítmica
 esperada
 $$\widehat{\mathrm{elpd}}_{\text{loo}}=\sum_{i=1}^{n}\log p(y_i\mid \boldsymbol y_{-i}),$$
 a partir de la `log_lik` que guarda Stan, sin reajustar el modelo $n$ veces. Además, `loo` da un
 error estándar, y `loo_compare` da la diferencia con el mejor modelo y su error estándar
-(`se_diff`). Así la incertidumbre de la comparación queda explícita. Según la regla del tema,
+(`se_diff`). Así la incertidumbre de la comparación queda explícita. Según la regla que se dio en clase,
 una diferencia es relevante cuando $|\Delta\mathrm{elpd}|$ supera dos o tres veces su error
 estándar. Los diagnósticos de Pareto son buenos en todos los modelos: el $\hat k$ máximo es
 `r fmt(max(k_max), 2)`, menor que 0,7, así que la aproximación es fiable. No usamos factores de Bayes:

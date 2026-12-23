@@ -22,16 +22,16 @@ $x_k$ en una unidad (una desviación típica para `age_z` y `lwt_z`), con el res
 $e^{\beta_k}$ es la correspondiente razón de odds. Este es el modelo completo (M1). Los modelos
 candidatos de la Sección \@ref(sec-comparacion) son el mismo modelo con un subconjunto de columnas.
 
-El modelo de Stan (Anexo B) es el del ejemplo de regresión logística del tema 7 de los apuntes [@apuntes2026], escrito con
+El modelo de Stan (Anexo B) es el del ejemplo de regresión logística que se dio en clase [@apuntes2026], escrito con
 la matriz de diseño y `bernoulli_logit`. Le añadimos en `generated quantities` la log-verosimilitud
-puntual `log_lik`, que necesita `loo`, y réplicas `y_rep` para las comprobaciones predictivas. Un
+puntual `log_lik`, que necesita `loo`, y réplicas `y_pred` para las comprobaciones predictivas. Un
 indicador `plana` permite quitar las a priori y usar la plana (impropia) que Stan pone por defecto
 en el análisis de sensibilidad.
 
 ## Distribuciones a priori
 
 ```{r mod-prior-predictiva}
-# Comprobación predictiva a priori (tema 5): se simulan (alpha, beta) de la prior y se calcula
+# Comprobación predictiva a priori (según se dio en clase): se simulan (alpha, beta) de la prior y se calcula
 # p_i = logit^{-1}(alpha + x_i beta) para las madres de entrenamiento (sin usar y)
 pred_prior = function(sd_a, sd_b, X = X_tr, S = 4000) {
   set.seed(semilla_sim)
@@ -62,12 +62,12 @@ La elección tiene en cuenta la escala y la codificación de las explicativas:
 - El intercepto es el log-odds de la madre de referencia. $\mathcal N(0,2^2)$ deja entre el 2 % y
   el 98 % de probabilidad de bajo peso con un 95 % de probabilidad a priori, que es una
   información muy débil.
-- Como recordaba el ejemplo de separación del tema 7, en regresión logística *las a priori no son
+- Como recordaba el ejemplo de separación que se dio en clase, en regresión logística *las a priori no son
   una decoración opcional*. Esto importa en nuestro caso: `ht` tiene solo `r sum(train$ht)` casos
   en entrenamiento y, con una prior plana, su coeficiente podría irse a valores absurdos.
 
-Para comprobar que la prior tiene sentido hacemos una comprobación predictiva a priori
-(tema 5). Simulamos $(\alpha,\boldsymbol\beta)$ de la prior y calculamos las probabilidades $p_i$
+Para comprobar que la prior tiene sentido hacemos una comprobación predictiva a priori.
+Simulamos $(\alpha,\boldsymbol\beta)$ de la prior y calculamos las probabilidades $p_i$
 de las `r n_tr` madres de entrenamiento, sin usar la respuesta. La Figura
 \@ref(fig:mod-fig-prior-pred) compara nuestra prior con la más vaga $\mathcal N(0,5^2)$ en todos los
 parámetros. Con la vaga, el `r pct(ext_prior[1], 0)` de las probabilidades simuladas cae por debajo

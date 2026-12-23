@@ -18,6 +18,7 @@ main.Rmd             documento principal (portada, anexos)
 secciones/           una sección por tarea (01_datos ... 09_conclusiones, anexo_ia)
 stan/logistica.stan  modelo de Stan (Bernoulli-logit, log_lik, y_rep)
 R/simular_birthwt.R  función de simulación
+R/shinystan.R        exploración interactiva del modelo final con ShinyStan (fuera del PDF)
 preambulo.tex, uc3m_logo.jpg   portada y ajustes de LaTeX
 referencias.bib, apa.csl       bibliografía (formato APA)
 ```
